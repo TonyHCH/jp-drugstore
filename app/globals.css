@@ -100,7 +100,7 @@ header.top .btn{min-height:44px;padding-inline:16px;font-weight:700}
 .ph{position:absolute;inset:0;display:grid;place-items:center;font-family:var(--f-display);font-weight:900;font-size:3.4rem;color:var(--muted);opacity:.55}
 .badges{position:absolute;top:10px;left:10px;right:40px;display:flex;gap:4px;flex-wrap:wrap}
 .badge{font-size:11px;font-weight:700;padding:2px 9px;border-radius:999px;background:var(--surface);color:var(--ink);border:1px solid var(--line);letter-spacing:.04em;white-space:nowrap}
-.badge.hot{background:var(--sale);color:var(--sale-ink);border-color:var(--sale)}
+.badge.hot{background:var(--ink);color:var(--surface);border-color:var(--ink)}
 .badge.new{background:#2f5d2a;color:#fff;border-color:#2f5d2a;font-size:12px}
 .badge.ltd{background:#8a2c48;color:#fff;border-color:#8a2c48;font-size:12px}
 .badge.eg{background:var(--pop);color:var(--pop-ink);border-color:var(--pop)}
@@ -121,7 +121,7 @@ header.top .btn{min-height:44px;padding-inline:16px;font-weight:700}
 .pop .n{font-size:1em}
 .was{font-size:.78rem;color:var(--muted);text-decoration:line-through;font-variant-numeric:tabular-nums;margin-left:4px}
 .st{font-size:.74rem;font-weight:500;white-space:nowrap}
-.st.preorder{color:var(--accent)}.st.instock{color:var(--good)}.st.soldout{color:var(--bad)}
+.st.preorder{color:var(--accent)}.st.instock{color:var(--good)}.st.soldout{color:var(--muted)}
 .card.soldout .thumb{opacity:.55}
 .rail .card .cname{font-size:13px}
 .rail .card .pop{font-size:16px}

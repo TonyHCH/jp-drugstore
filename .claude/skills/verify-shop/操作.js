@@ -49,6 +49,8 @@ const openCart = async () => { await page.click('header.top button.btn.primary')
 const total = () => page.evaluate(() => Number((document.querySelector('.sum .tot span:last-child')?.innerText || '').replace(/[^\d.]/g, '')));
 const fill = async (n = '驗收測試', p = '90000000') => { await page.fill('#o-name', n); await page.fill('#o-phone', p); };
 const finished = () => until(() => /預訂單已送出/.test(document.querySelector('.sheet')?.innerText || '') || document.querySelector('.sheet .err'));
+/* 提示要整段在畫面內才算客人看得到 */
+const errSeen = () => page.evaluate(() => { const r = document.querySelector('.sheet .err')?.getBoundingClientRect(); return Boolean(r && r.height > 0 && r.top >= 0 && r.bottom <= innerHeight); });
 const overflow = () => page.evaluate(() => Math.max(document.documentElement.scrollWidth - innerWidth, ...[...document.querySelectorAll('.sheet')].map((s) => s.scrollWidth - s.clientWidth), 0));
 
 /* ---------- 一、速度：模擬 4G（下載 9Mbps、延遲 60ms）、無快取 ---------- */
@@ -144,13 +146,21 @@ await check('弄壞', '稱呼只填空格會被拒絕並提示', async () => {
 });
 await check('弄壞', '電話亂填文字會被攔截', async () => {
   const n = await count(); await setCart({ 'eg-dhc': 1 }); await openCart(); await fill('驗收測試', 'abc'); await press('送出預訂單', '.sheet'); await page.waitForTimeout(1200);
-  const m = await count(); return [m === n, m === n ? '已攔截' : '電話「abc」照樣成功落單，店主會聯絡不到客人'];
+  const m = await count(), e = await text('.sheet .err'), seen = await errSeen(); return [m === n && /電話/.test(e) && seen, m === n ? `已攔截，提示「${e}」${seen ? '' : '（但不在畫面內）'}` : '電話「abc」照樣成功落單，店主會聯絡不到客人'];
+});
+await check('弄壞', '正常電話寫法不會被誤擋（香港、區號、全形、海外）', async () => {
+  const tried = ['9000 0000', '+852 9000-0000', '９０００００００', '+44 20 7946 0958'], failed = [];
+  for (const t of tried) {
+    const n = await count(); await setCart({ 'eg-dhc': 1 }); await openCart(); await fill('驗收測試', t); await press('送出預訂單', '.sheet'); await finished();
+    if (await count() !== n + 1) failed.push(t);
+  }
+  return [!failed.length, failed.length ? `被誤擋：${failed.join('、')}` : `${tried.length} 種寫法都可落單`];
 });
 await check('弄壞', '資料庫中斷時有中文提示，清單不會遺失', async () => {
   const n = await count(); await setCart({ 'eg-dhc': 2 }); await openCart(); await fill(); await fault({ down: true }); await press('送出預訂單', '.sheet');
   try { await finished(); } finally { await fault({ down: false }); }
-  const e = await text('.sheet .err'), c = await cart(); await shot('5-中斷提示');
-  return [c['eg-dhc'] === 2 && await count() === n && /[\u4e00-\u9fff]/.test(e), `清單保留 ${c['eg-dhc'] || 0} 件，提示「${e}」`];
+  const e = await text('.sheet .err'), c = await cart(), seen = await errSeen(); await shot('5-中斷提示');
+  return [c['eg-dhc'] === 2 && await count() === n && /[\u4e00-\u9fff]/.test(e) && !/fetch|Error/i.test(e) && seen, `清單保留 ${c['eg-dhc'] || 0} 件，提示「${e}」${seen ? '' : '（但不在畫面內）'}`];
 });
 await check('弄壞', '最後幾件被人搶先時，會明確告訴客人件數減少', async () => {
   await setCart({ 'eg-canmake': 3 }); await openCart(); await fill(); await sql("update products set sold = limit_qty - 1 where id = 'eg-canmake';");

@@ -13,7 +13,7 @@ img{max-width:100%}
   --good:#2e7d4f;--warn:#a35a12;--bad:#b23a3a;--ph:#e8efed;
   --good-soft:#e2f2e8;--warn-soft:#f8ecdc;--bad-soft:#f6e1e1;
   --shadow:0 1px 2px rgba(20,40,45,.06),0 6px 20px rgba(20,40,45,.06);
-  --f-body:"Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif;
+  --f-body:"Noto Sans TC Variable","Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif;
   --f-display:var(--f-body);
 }
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){

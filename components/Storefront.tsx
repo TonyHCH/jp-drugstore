@@ -15,10 +15,13 @@ function lsGet<T>(k: string, d: T): T {
 }
 function lsSet(k: string, v: unknown) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* 私密模式等情況 */ } }
 
+/* 送出時才發現數量不足的產品：客人想要 want 件，實際只記錄 got 件 */
+interface Cut { name: string; want: number; got: number }
+
 type Sheet =
   | { kind: 'product'; id: string }
   | { kind: 'cart' }
-  | { kind: 'done'; order: PlacedOrder; text: string }
+  | { kind: 'done'; order: PlacedOrder; text: string; cuts: Cut[] }
   | { kind: 'share'; id: string }
   | { kind: 'ask'; id: string }
   | null;
@@ -390,8 +393,8 @@ export default function Storefront({ products, features, settings: st, openId, e
               <><SheetHead title="找不到產品" close={close} /><div className="empty"><strong>這件產品已經下架</strong>可以回到首頁看看其他產品。</div></>)}
             {sheet.kind === 'cart' && (
               <CartSheet st={st} now={now} cart={cart} byId={byId} close={close} toast={toast} setCart={saveCart}
-                onPlaced={(order, text) => { saveCart({}); setSheet({ kind: 'done', order, text }); }} />)}
-            {sheet.kind === 'done' && <DoneSheet st={st} order={sheet.order} text={sheet.text} close={close} toast={toast} />}
+                onPlaced={(order, text, cuts) => { saveCart({}); setSheet({ kind: 'done', order, text, cuts }); }} />)}
+            {sheet.kind === 'done' && <DoneSheet st={st} order={sheet.order} text={sheet.text} cuts={sheet.cuts} close={close} toast={toast} />}
             {sheet.kind === 'share' && byId.get(sheet.id) && <ShareSheet p={byId.get(sheet.id)!} st={st} now={now} close={close} toast={toast} back={() => open({ kind: 'product', id: sheet.id })} />}
             {sheet.kind === 'ask' && byId.get(sheet.id) && <AskSheet p={byId.get(sheet.id)!} st={st} close={close} toast={toast} />}
           </div>
@@ -478,9 +481,15 @@ function ProductSheet(props: {
   );
 }
 
+/* 只接受數字及常用符號，共 8 至 15 個數字，香港及海外號碼都適用 */
+const phoneOk = (v: string) => /^\+?[\d\s()-]+$/.test(v) && /^\d{8,15}$/.test(v.replace(/\D/g, ''));
+/* 資料庫的提示是中文，照樣顯示；其餘（斷線等）是英文技術訊息，改用客人看得明的說法 */
+const orderError = (m?: string) => (m && /[\u4e00-\u9fff]/.test(m) ? m
+  : '連線中斷，未能確認預訂單是否已送出。你的清單仍然保留，請檢查網絡後再試；如擔心重複落單，可先以 WhatsApp 向我們查詢。');
+
 function CartSheet({ st, now, cart, byId, close, toast, setCart, onPlaced }: {
   st: Settings; now: number; cart: Record<string, number>; byId: Map<string, Product>; close: () => void; toast: (s: string) => void;
-  setCart: (c: Record<string, number>) => void; onPlaced: (o: PlacedOrder, text: string) => void;
+  setCart: (c: Record<string, number>) => void; onPlaced: (o: PlacedOrder, text: string, cuts: Cut[]) => void;
 }) {
   const lines = Object.entries(cart).map(([id, q]) => ({ p: byId.get(id), q })).filter((l) => l.p && l.q > 0 && !isSoldout(l.p))
     .map((l) => ({ p: l.p as Product, q: Math.min(l.q, maxOf(l.p as Product)) }));
@@ -490,6 +499,8 @@ function CartSheet({ st, now, cart, byId, close, toast, setCart, onPlaced }: {
   const [form, setForm] = useState({ n: '', p: '', k: PICKUPS[0], note: '' });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const errRef = useRef<HTMLParagraphElement>(null);
+  useEffect(() => { if (err) errRef.current?.scrollIntoView({ block: 'center' }); }, [err]);
   useEffect(() => { const d = lsGet<{ n?: string; p?: string; k?: string }>('buyer_v1', {}); setForm((f) => ({ ...f, n: d.n || '', p: d.p || '', k: d.k || PICKUPS[0] })); }, []);
 
   /* 小計改變時重新核對優惠碼（例如未達最低消費） */
@@ -516,23 +527,27 @@ function CartSheet({ st, now, cart, byId, close, toast, setCart, onPlaced }: {
 
   async function submit(e: FormEvent) {
     e.preventDefault();
+    const phone = form.p.normalize('NFKC').trim();
+    if (!form.n.trim() || !phone) { setErr('請填寫稱呼和聯絡電話'); return; }
+    if (!phoneOk(phone)) { setErr('聯絡電話似乎不正確，請填寫 8 位香港電話號碼，海外號碼請連同區號'); return; }
     setBusy(true); setErr('');
-    lsSet('buyer_v1', { n: form.n, p: form.p, k: form.k });
+    lsSet('buyer_v1', { n: form.n, p: phone, k: form.k });
     const { data, error } = await sb().rpc('place_order', {
-      p_items: lines.map((l) => ({ id: l.p.id, qty: l.q })), p_name: form.n, p_phone: form.p, p_pickup: form.k, p_note: form.note,
+      p_items: lines.map((l) => ({ id: l.p.id, qty: l.q })), p_name: form.n, p_phone: phone, p_pickup: form.k, p_note: form.note,
       p_promo: disc ? promo!.code : '',
     });
     setBusy(false);
-    if (error) { setErr(error.message || '未能送出預訂單，請稍後再試'); return; }
+    if (error) { setErr(orderError(error.message)); return; }
     const o = data as PlacedOrder;
+    const cuts = lines.map((l) => ({ name: l.p.name, want: l.q, got: o.items.find((it) => it.id === l.p.id)?.qty ?? 0 })).filter((c) => c.got < c.want);
     const text = [
       `【${st.name || DEF_NAME}・預訂單】`, `訂單編號：${o.code}`, o.round ? `截單輪次：${o.round}` : null, '',
       ...o.items.map((it, i) => `${i + 1}. ${it.name} × ${it.qty}　HK$${money(it.price * it.qty)}`), '',
       `小計：HK$${money(o.subtotal)}`, o.discount ? `優惠碼：${o.promo}（-HK$${money(o.discount)}）` : null,
       `運費：${o.ship ? 'HK$' + money(o.ship) : num(st.ship_fee) ? '免運費' : '另計'}`, `合計：HK$${money(o.total)}`, '',
-      `稱呼：${form.n}`, `電話：${form.p}`, `取貨：${form.k}`, form.note ? `備註：${form.note.replace(/\n/g, ' ')}` : null,
+      `稱呼：${form.n}`, `電話：${phone}`, `取貨：${form.k}`, form.note ? `備註：${form.note.replace(/\n/g, ' ')}` : null,
     ].filter((x) => x !== null).join('\n');
-    onPlaced(o, text);
+    onPlaced(o, text, cuts);
   }
 
   return (
@@ -566,15 +581,15 @@ function CartSheet({ st, now, cart, byId, close, toast, setCart, onPlaced }: {
         <div className="fld"><label htmlFor="o-pick">取貨方式</label>
           <select id="o-pick" value={form.k} onChange={(e) => setForm({ ...form, k: e.target.value })}>{PICKUPS.map((x) => <option key={x}>{x}</option>)}</select></div>
         <div className="fld"><label htmlFor="o-note">備註</label><textarea id="o-note" maxLength={500} placeholder="例如：智能櫃編號、如缺貨可否代替同系列產品" value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} /></div>
+        {err && <p className="err" role="alert" ref={errRef}>{err}</p>}
         <button className="btn primary" type="submit" style={{ padding: 11 }} disabled={busy}>{busy ? '送出中…' : '送出預訂單'}</button>
-        {err && <p className="err">{err}</p>}
         <p className="hint">送出後系統會即時記錄訂單，再請你以 WhatsApp 通知我們。確認貨量後才需要付款。</p>
       </form>
     </>
   );
 }
 
-function DoneSheet({ st, order, text, close, toast }: { st: Settings; order: PlacedOrder; text: string; close: () => void; toast: (s: string) => void }) {
+function DoneSheet({ st, order, text, cuts, close, toast }: { st: Settings; order: PlacedOrder; text: string; cuts: Cut[]; close: () => void; toast: (s: string) => void }) {
   const ref = useRef<HTMLTextAreaElement>(null);
   const wa = waNumber(st.whatsapp);
   const pay = [st.fps ? ['轉數快（FPS）', st.fps] : null, st.payme ? ['PayMe', st.payme] : null].filter(Boolean) as [string, string][];
@@ -582,6 +597,12 @@ function DoneSheet({ st, order, text, close, toast }: { st: Settings; order: Pla
     <>
       <SheetHead title="預訂單已送出" close={close} />
       <p className="hint" style={{ marginBottom: 10 }}>訂單編號 {order.code} 已經記錄。請把以下內容以 WhatsApp 傳給我們{st.whatsapp ? `（${st.whatsapp}）` : ''}，我們確認貨量後會通知付款。</p>
+      {cuts.length > 0 && (
+        <div className="notice" role="alert" style={{ margin: '0 0 12px' }}>
+          <b>部分產品數量不足，預訂單已按現有數量調整：</b>
+          {cuts.map((c) => <div key={c.name}>{c.name}：{c.got ? `${c.want} 件減至 ${c.got} 件` : `${c.want} 件全部未能預訂`}</div>)}
+          <div>合計已改為 HK${money(order.total)}。如想更改或取消，請以 WhatsApp 告訴我們。</div>
+        </div>)}
       {order.promoError && <p className="notice">優惠碼未能使用：{order.promoError}</p>}
       <textarea className="out" ref={ref} readOnly value={text} />
       <div className="row" style={{ marginTop: 12, justifyContent: 'flex-start' }}>
